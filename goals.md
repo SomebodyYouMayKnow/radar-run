@@ -30,9 +30,9 @@ Owned end-to-end: every feature committed + pushed to `SomebodyYouMayKnow/radar-
       supplemented by incidents polylines layer
 - [x] Waze alerts/jams layer (degraded: site 403s most request shapes; in-page masked fetch)
 - [x] Tap popup with details on every marker
-- [ ] More police sources: crowd-police-report sites, niche radar sites (speedcams.world,
-      mapatlas.eu, Lufop, scdb.xyz candidates — research in progress)
-- [ ] Waze degradation documented in README + settings
+- [x] More police sources: speedcams.world CSV (primary), mapatlas.eu Camera Index (106k, gap-filler),
+      San Jose official ArcGIS layer 26 (33 speed + 4 red-light). Lufop key still open.
+- [x] Waze degradation documented in README + settings
 
 ### Routing
 - [x] OSRM routing with tap-to-route
@@ -46,7 +46,7 @@ Owned end-to-end: every feature committed + pushed to `SomebodyYouMayKnow/radar-
 ### Quality & delivery
 - [x] `goals.md` (this file) — refer to it while working
 - [x] Endpoint sweep verified (flock, search, route, tomtom key/incidents/tile)
-- [x] Check-sources: 7/8 green (waze 403 known)
+- [x] Check-sources: 11/11 green (waze recovered; 403 remains best-effort)
 - [ ] Live-browser verification of directions + basemap switching
 - [ ] Final pass: list remaining issues + long in-depth ChatGPT prompt to fix them
       (hard/"unethical" items first)
@@ -58,4 +58,4 @@ Owned end-to-end: every feature committed + pushed to `SomebodyYouMayKnow/radar-
 - Restart pattern: `Stop-Process node` → `Start-Process node server.js` with logs to
   `%TEMP%\opencode\server.log` / `.err.log`.
 - Cache TTLs: overpass 15 min (2 min empty), waze 90 s (errors uncached), tomtom-inc 5 min,
-  tomtom tiles 7 d, flock 6 h, search 1 h.
+  tomtom tiles 7 d, flock 6 h, search 1 h, mapatlas 7 d (clean runs memoized), sanjose 7 d.

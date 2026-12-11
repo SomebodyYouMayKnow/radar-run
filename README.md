@@ -18,6 +18,8 @@ Flock camera layers, and flock-avoiding routing. Personal use, reverse-engineere
 | Basemaps | Esri World Topo/Imagery, Google tiles, Carto, Apple satellite (proxy, may 403) |
 | Flock cameras | `simeononsecurity/flock-finder` rolling release GeoJSON, bbox-filtered by proxy |
 | Police stations | Overpass API (mirror retry + backoff) |
+| Speed cameras | speedcams.world CSV (76k rows, primary) → mapatlas.eu Camera Index (~106k, per-country GeoJSON, fills gaps) |
+| San Jose cameras | Official ArcGIS layer 26 (33 speed + 4 red-light sites, AB 645 pilot; warnings from Dec 14 2026) |
 | Traffic | TomTom Traffic API — **flow tiles** (`flow-relative`, full-viewport color coverage) + incidents polylines (5 min cache). Key required, stored via `/api/tomtom/key` |
 | Waze alerts / jams | Waze live-map georss via in-page masked fetch. **Degraded**: waze.com 403s most request shapes (12 probes incl. recaptcha-token variants); alerts/jams may be sparse or empty at times. TomTom covers traffic meanwhile |
 | Routing | OSRM (flock/camera-avoidance scoring over alternatives; `traffic=1` with TomTom key) |

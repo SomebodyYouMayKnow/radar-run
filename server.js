@@ -15,7 +15,7 @@ app.get('/api/health', (_req, res) =>
 
 // --- Simple in-memory cache -------------------------------------------------
 const cache = new Map(); // key -> { buf|json, contentType?, expires }
-const CACHE_TTL = { tiles: 7 * 24 * 3600e3, waze: 90e3, flock: 6 * 3600e3, search: 3600e3, overpass: 15 * 60e3, tomtom: 5 * 60e3, speedcams: 6 * 3600e3 };
+const CACHE_TTL = { tiles: 7 * 24 * 3600e3, waze: 90e3, flock: 6 * 3600e3, search: 3600e3, overpass: 15 * 60e3, tomtom: 5 * 60e3, speedcams: 6 * 3600e3, mapatlas: 7 * 24 * 3600e3, sanjose: 7 * 24 * 3600e3 };
 const OVERPASS_MIRRORS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.osm.ch/api/interpreter',
@@ -276,6 +276,101 @@ async function speedcamsRows() {
   return rows;
 }
 
+// --- mapatlas.eu camera index (secondary source, CC BY 4.0) -------------------
+// Per-country GeoJSON files (~106 of them, snapshot 2024-05-21). No world file
+// exists, so we fetch every country with a concurrency-limited pool and flatten
+// into the same row shape the other camera sources use.
+const MAPATLAS_BASE = 'https://www.mapatlas.eu/data/camera-index';
+let mapatlasRowsCache = null;
+let mapatlasInflight = null;
+
+async function mapatlasCatalog() {
+  const hit = await cached('mapatlas:catalog', CACHE_TTL.mapatlas, () =>
+    fetchBuf(`${MAPATLAS_BASE}/catalog.json`).then(({ buf }) => ({ json: JSON.parse(buf.toString('utf8')) }))
+  );
+  return hit.json;
+}
+
+async function mapatlasRows() {
+  if (mapatlasRowsCache) return mapatlasRowsCache;
+  if (mapatlasInflight) return mapatlasInflight;
+  mapatlasInflight = (async () => {
+    const catalog = await mapatlasCatalog();
+    const regions = catalog.regions || [];
+    const rows = [];
+    let failures = 0;
+    const cursor = { i: 0 };
+    const worker = async () => {
+      while (cursor.i < regions.length) {
+        const region = regions[cursor.i++];
+        try {
+          const hit = await cached(`mapatlas:${region.code}`, CACHE_TTL.mapatlas, () =>
+            fetchBuf(`${MAPATLAS_BASE}/${region.code}.geojson`).then(({ buf }) => ({
+              json: JSON.parse(buf.toString('utf8')),
+            }))
+          );
+          for (const f of hit.json.features || []) {
+            const [lon, lat] = f.geometry?.coordinates || [];
+            if (lat == null || lon == null) continue;
+            const p = f.properties || {};
+            // limitKph 140 is the index's "limit unknown" sentinel: 3962 of
+            // 8067 US features carry it, all on signal class where 140 km/h
+            // is implausible. Treat it as null rather than a real limit.
+            const raw = p.limitKph != null ? +p.limitKph : null;
+            const ms = raw === 140 ? null : raw;
+            rows.push({
+              lat, lon,
+              kind: p.class === 'signal' ? 'red_light' : 'speed_camera', // spot | corridor | adaptive -> speed camera
+              name: null, // mapatlas ships no names; popup falls back to the kind label
+              maxspeed: Number.isFinite(ms) ? ms : null,
+              unit: Number.isFinite(ms) ? 'kmh' : null,
+            });
+          }
+        } catch {
+          failures++; // one bad country file must not sink the whole index
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, worker));
+    // Only memoize a clean run; failed files get retried on the next call
+    // (successful ones are served from the in-memory cache, so it's cheap).
+    if (failures === 0) mapatlasRowsCache = rows;
+    return rows;
+  })().finally(() => { mapatlasInflight = null; });
+  return mapatlasInflight;
+}
+
+// --- San Jose speed & red-light cameras (official ArcGIS layer 26) --------------
+// AB 645 pilot: 33 speed-camera systems + 4 red-light sites, warnings from
+// Dec 14 2026, fines early 2027. Query returns WGS84 directly via outSR=4326.
+const SANJOSE_URL =
+  'https://geo.sanjoseca.gov/server/rest/services/DOT/DOT_TrafficSignalsParkingOpsLayers/MapServer/26/query' +
+  '?where=1%3D1&outFields=NAME,LOCATION,CAMERATYPE,TRAVELDIRECTION,STATUS,INSTALLDATE,NOTES,COUNCILDISTRICT' +
+  '&f=geojson&outSR=4326';
+let sanjoseRowsCache = null;
+async function sanjoseRows() {
+  if (sanjoseRowsCache) return sanjoseRowsCache;
+  const hit = await cached('sanjose:cameras', CACHE_TTL.sanjose, () =>
+    fetchBuf(SANJOSE_URL).then(({ buf }) => ({ json: JSON.parse(buf.toString('utf8')) }))
+  );
+  const rows = (hit.json.features || [])
+    .map((f) => {
+      const [lon, lat] = f.geometry?.coordinates || [];
+      if (lat == null || lon == null) return null;
+      const p = f.properties || {};
+      const kind = p.CAMERATYPE === 'Red Light' ? 'red_light' : 'speed_camera';
+      return {
+        lat, lon, kind,
+        name: p.NAME || null,
+        maxspeed: null,
+        unit: null,
+      };
+    })
+    .filter(Boolean);
+  sanjoseRowsCache = rows;
+  return rows;
+}
+
 // --- Police stations, speed & red-light cameras (Overpass) ---------------------
 async function fetchPolice({ top, bottom, left, right }) {
   const bbox = `${bottom},${left},${top},${right}`;
@@ -352,6 +447,45 @@ async function fetchPolice({ top, bottom, left, right }) {
     }
   } catch {
     /* speedcams is optional coverage; keep whatever Overpass returned */
+  }
+  // Merge in mapatlas.eu rows last: only fills maxspeed on rows no other
+  // source covered it for (mapatlas ships no names, so it can't improve those).
+  try {
+    for (const c of await mapatlasRows()) {
+      if (c.lat < bottom || c.lat > top || c.lon < left || c.lon > right) continue;
+      const k = `${c.lat.toFixed(4)},${c.lon.toFixed(4)}|${c.kind}`;
+      const i = byKey.get(k);
+      if (i === undefined) {
+        byKey.set(k, out.length);
+        out.push(c);
+      } else if (out[i].maxspeed == null && c.maxspeed != null) {
+        out[i] = { ...out[i], maxspeed: c.maxspeed, unit: 'kmh' };
+      }
+    }
+  } catch {
+    /* mapatlas is optional coverage; keep what the other sources returned */
+  }
+  // Merge in San Jose's official city cameras last: authoritative named data,
+  // so it wins dedupe ties and is enriched with any maxspeed others recorded.
+  try {
+    for (const c of await sanjoseRows()) {
+      if (c.lat < bottom || c.lat > top || c.lon < left || c.lon > right) continue;
+      const k = `${c.lat.toFixed(4)},${c.lon.toFixed(4)}|${c.kind}`;
+      const i = byKey.get(k);
+      if (i === undefined) {
+        byKey.set(k, out.length);
+        out.push(c);
+      } else {
+        const prev = out[i];
+        out[i] = {
+          ...c,
+          name: c.name || prev.name,
+          maxspeed: c.maxspeed != null ? c.maxspeed : prev.maxspeed,
+        };
+      }
+    }
+  } catch {
+    /* San Jose coverage is a regional extra; keep what the other sources returned */
   }
   return out;
 }
@@ -660,6 +794,18 @@ app.get('/api/check-sources', async (_req, res) => {
       const rows = csv.trim().split('\n').length - 1;
       return `${rows} rows cached`;
     }),
+    ping('mapatlas', async () => {
+      const catalog = await mapatlasCatalog();
+      const regions = catalog.regions || [];
+      const cameras = regions.reduce((n, r) => n + (r.cameras || 0), 0);
+      return `catalog ok (${regions.length} countries, ${cameras} cameras)`;
+    }),
+    ping('sanjose', async () => {
+      const rows = await sanjoseRows();
+      const speed = rows.filter((r) => r.kind === 'speed_camera').length;
+      const red = rows.filter((r) => r.kind === 'red_light').length;
+      return `layer 26 ok (${speed} speed, ${red} red-light)`;
+    }),
     ping('tomtom', async () => {
       const key = tomtomKey();
       if (!key) throw new Error('no API key set');
@@ -684,6 +830,12 @@ app.get('/api/check-sources', async (_req, res) => {
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Warm the mapatlas camera index in the background so the first /api/police
+// call doesn't wait on ~106 per-country fetches. Failures are harmless:
+// mapatlasRows() only memoizes a clean run, so it retries lazily.
+mapatlasRows().catch(() => {});
+sanjoseRows().catch(() => {});
 
 app.listen(PORT, () => {
   console.log(`radar-run listening on http://localhost:${PORT}`);
