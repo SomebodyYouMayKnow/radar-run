@@ -15,7 +15,7 @@ app.get('/api/health', (_req, res) =>
 
 // --- Simple in-memory cache -------------------------------------------------
 const cache = new Map(); // key -> { buf|json, contentType?, expires }
-const CACHE_TTL = { tiles: 7 * 24 * 3600e3, waze: 90e3, flock: 6 * 3600e3, search: 3600e3, overpass: 15 * 60e3, tomtom: 5 * 60e3 };
+const CACHE_TTL = { tiles: 7 * 24 * 3600e3, waze: 90e3, flock: 6 * 3600e3, search: 3600e3, overpass: 15 * 60e3, tomtom: 5 * 60e3, speedcams: 6 * 3600e3 };
 const OVERPASS_MIRRORS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.osm.ch/api/interpreter',
@@ -241,6 +241,41 @@ app.get('/api/flock', async (req, res) => {
   }
 });
 
+// --- speedcams.world (worldwide speed & red-light camera CSV, ODbL) -----------
+const SPEEDCAMS_URL = 'https://speedcams.world/downloads/world/world-all.csv';
+let speedcamsRowsCache = null;
+
+async function speedcamsCsv() {
+  const hit = await cached('speedcams:world', CACHE_TTL.speedcams, () =>
+    fetchBuf(SPEEDCAMS_URL).then(({ buf }) => ({ csv: buf.toString('utf8') }))
+  );
+  return hit.csv;
+}
+
+// Parse the whole-world CSV (~76k rows, verified comma-split safe: no quoted fields).
+async function speedcamsRows() {
+  if (speedcamsRowsCache) return speedcamsRowsCache;
+  const csv = await speedcamsCsv();
+  const rows = [];
+  const lines = csv.split('\n');
+  for (let i = 1; i < lines.length; i++) {
+    const parts = lines[i].split(',');
+    if (parts.length < 9) continue;
+    const lat = parseFloat(parts[1]), lon = parseFloat(parts[2]);
+    if (Number.isNaN(lat) || Number.isNaN(lon)) continue;
+    const kind = parts[4] === 'red_light' ? 'red_light' : 'speed_camera'; // fixed | average -> speed camera
+    const ms = parseFloat(parts[5]);
+    rows.push({
+      lat, lon, kind,
+      name: parts[3] || null, // popup falls back to a generic kind label
+      maxspeed: Number.isNaN(ms) ? null : ms,
+      unit: parts[6] || null,
+    });
+  }
+  speedcamsRowsCache = rows;
+  return rows;
+}
+
 // --- Police stations, speed & red-light cameras (Overpass) ---------------------
 async function fetchPolice({ top, bottom, left, right }) {
   const bbox = `${bottom},${left},${top},${right}`;
@@ -250,7 +285,7 @@ async function fetchPolice({ top, bottom, left, right }) {
     node["highway"="speed_camera"](${bbox});
     node["camera_type"="red_light"](${bbox});
     node["highway"="traffic_signals"]["red_light:name"](${bbox});
-  );out center 400;`;
+  );out center 900;`;
   const data = await cached(`overpass:${bbox}`, CACHE_TTL.overpass, async () => {
     let j = null, lastErr = null;
     for (const url of OVERPASS_MIRRORS) {
@@ -284,14 +319,41 @@ async function fetchPolice({ top, bottom, left, right }) {
         .filter((e) => e.lat || e.center)
         .map((e) => {
           const t = e.tags || {};
-          let kind = 'station', name = t.name || 'Police';
-          if (t.highway === 'speed_camera') { kind = 'speed_camera'; name = t.name || 'Speed camera'; }
-          else if (t.camera_type === 'red_light' || t['red_light:name']) { kind = 'red_light'; name = t.name || t['red_light:name'] || 'Red-light camera'; }
+          let kind = 'station', name = t.name || null;
+          if (t.highway === 'speed_camera') { kind = 'speed_camera'; name = t.name || null; }
+          else if (t.camera_type === 'red_light' || t['red_light:name']) { kind = 'red_light'; name = t.name || t['red_light:name'] || null; }
           return { lat: e.lat ?? e.center.lat, lon: e.lon ?? e.center.lon, kind, name, maxspeed: t.maxspeed || null };
         }),
     };
   });
-  return data.json;
+  // Merge speedcams.world (primary source) on top of Overpass coverage.
+  // Dedupe by rounded coordinates (~11 m) + kind; the CSV record wins the
+  // tie and is enriched with any Overpass name/maxspeed it lacks, so we
+  // keep richer detail either way. Overpass-only kinds (police stations)
+  // pass through untouched.
+  const out = [...data.json];
+  const byKey = new Map(out.map((p, i) => [`${p.lat.toFixed(4)},${p.lon.toFixed(4)}|${p.kind}`, i]));
+  try {
+    for (const c of await speedcamsRows()) {
+      if (c.lat < bottom || c.lat > top || c.lon < left || c.lon > right) continue;
+      const k = `${c.lat.toFixed(4)},${c.lon.toFixed(4)}|${c.kind}`;
+      const i = byKey.get(k);
+      if (i === undefined) {
+        byKey.set(k, out.length);
+        out.push(c);
+      } else {
+        const prev = out[i];
+        out[i] = {
+          ...c,
+          name: c.name || prev.name,
+          maxspeed: c.maxspeed != null ? c.maxspeed : prev.maxspeed,
+        };
+      }
+    }
+  } catch {
+    /* speedcams is optional coverage; keep whatever Overpass returned */
+  }
+  return out;
 }
 
 app.get('/api/police', async (req, res) => {
@@ -591,6 +653,12 @@ app.get('/api/check-sources', async (_req, res) => {
     ping('flock', async () => {
       if (!flockState.all) await loadFlock();
       return `${flockState.all.length} cameras cached`;
+    }),
+    ping('speedcams', async () => {
+      const csv = await speedcamsCsv();
+      if (!csv) throw new Error('download failed');
+      const rows = csv.trim().split('\n').length - 1;
+      return `${rows} rows cached`;
     }),
     ping('tomtom', async () => {
       const key = tomtomKey();

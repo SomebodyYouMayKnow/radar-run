@@ -267,8 +267,9 @@ function flockPopup(c) {
 
 function policePopup(p) {
   const kindName = { station: 'Police station', speed_camera: 'Speed camera', red_light: 'Red light camera' }[p.kind] || p.kind;
+  const unit = p.unit === 'mph' ? ' mph' : p.unit === 'kmh' ? ' km/h' : '';
   return `<b>${esc(p.name || kindName)}</b><br>${kindName}` +
-    (p.maxspeed ? `<br>Max speed: ${esc(p.maxspeed)}` : '');
+    (p.maxspeed ? `<br>Max speed: ${esc(p.maxspeed)}${unit}` : '');
 }
 
 function wazePopup(f) {
