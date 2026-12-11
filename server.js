@@ -494,10 +494,16 @@ app.get('/api/tiles/tomtom/:scheme/:z/:x/:y.png', async (req, res) => {
   const key = tomtomKey();
   if (!key) return res.status(404).send('no tomtom key');
   const { scheme, z, x, y } = req.params;
-  const style = ['s0', 's0-dark', 's1', 'night'].includes(scheme) ? scheme : 's0';
+  let tilePath;
+  if (scheme === 'flow-relative' || scheme === 'flow-absolute') {
+    tilePath = `traffic/map/4/tile/flow/${scheme.slice(5)}/${z}/${x}/${y}.png`;
+  } else {
+    const style = ['s0', 's0-dark', 's1', 'night'].includes(scheme) ? scheme : 's0';
+    tilePath = `traffic/map/4/tile/incidents/${style}/${z}/${x}/${y}.png`;
+  }
   try {
-    const tile = await cached(`tomtom-tile:${style}/${z}/${x}/${y}`, CACHE_TTL.tiles, () =>
-      fetchBuf(`https://api.tomtom.com/traffic/map/4/tile/incidents/${style}/${z}/${x}/${y}.png?key=${key}`)
+    const tile = await cached(`tomtom-tile:${scheme}/${z}/${x}/${y}`, CACHE_TTL.tiles, () =>
+      fetchBuf(`https://api.tomtom.com/${tilePath}?key=${key}`)
     );
     res.set('Content-Type', tile.contentType);
     res.set('Cache-Control', 'public, max-age=86400');

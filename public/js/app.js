@@ -284,8 +284,10 @@ function wazePopup(f) {
 let ttTileLayer = null;
 function trafficLayer() {
   if (!ttTileLayer && state.tomtomKey) {
-    ttTileLayer = L.tileLayer('/api/tiles/tomtom/s0/{z}/{x}/{y}.png', {
-      opacity: 0.85, maxZoom: 19,
+    // Flow tiles color every road by congestion (Google-Maps style);
+    // incident tiles only paint where something is happening.
+    ttTileLayer = L.tileLayer('/api/tiles/tomtom/flow-relative/{z}/{x}/{y}.png', {
+      opacity: 0.8, maxZoom: 22, minZoom: 5,
       attribution: '&copy; TomTom Traffic',
     });
   }
