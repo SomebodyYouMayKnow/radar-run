@@ -7,3 +7,4 @@ Thumbs.db
 waze-probe*.mjs
 overpass-probe.mjs
 waze-token.mjs
+tile-probe.mjs
