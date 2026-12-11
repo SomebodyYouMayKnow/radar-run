@@ -4,3 +4,4 @@ config.local.json
 *.log
 .DS_Store
 Thumbs.db
+waze-probe*.mjs

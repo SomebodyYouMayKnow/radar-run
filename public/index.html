@@ -19,18 +19,64 @@
       <button id="btn-settings" title="Settings">⚙</button>
     </header>
 
-    <main id="map"></main>
+    <main id="map-wrap">
+      <div id="map"></div>
 
-    <div id="layer-bar">
-      <!-- layer toggle buttons injected by app.js -->
-    </div>
+      <button id="basemap-pill" title="Change basemap">🗺 <span id="basemap-name">Topo</span></button>
 
-    <aside id="settings" class="hidden">
-      <h2>Settings</h2>
-      <div id="settings-sources"><!-- source toggles injected --></div>
-      <button id="btn-check-sources">Check sources</button>
-      <ul id="source-status"></ul>
-    </aside>
+      <div id="layer-bar">
+        <!-- layer toggle buttons injected by app.js -->
+      </div>
+
+      <div id="route-info" class="hidden"></div>
+
+      <aside id="settings" class="hidden">
+        <div class="settings-head">
+          <h2>Settings</h2>
+          <button id="settings-close" title="Close">✕</button>
+        </div>
+
+        <section class="set-group">
+          <h3>Basemap</h3>
+          <div class="set-row">
+            <label for="basemap-select">Map style</label>
+            <select id="basemap-select"></select>
+          </div>
+        </section>
+
+        <section class="set-group">
+          <h3>Routing</h3>
+          <div class="set-row">
+            <label for="avoid-flock">Avoid Flock cameras</label>
+            <span class="switch"><input id="avoid-flock" type="checkbox" /><span class="slider"></span></span>
+          </div>
+          <div class="set-row">
+            <label for="avoid-cameras">Avoid traffic cameras</label>
+            <span class="switch"><input id="avoid-cameras" type="checkbox" /><span class="slider"></span></span>
+          </div>
+          <div class="set-row">
+            <label for="avoid-traffic">Avoid traffic (TomTom)</label>
+            <span class="switch"><input id="avoid-traffic" type="checkbox" /><span class="slider"></span></span>
+          </div>
+          <p class="set-note">Long-press the map to set the route start, then long-press again for the destination.</p>
+        </section>
+
+        <section class="set-group">
+          <h3>TomTom API key</h3>
+          <div class="key-row">
+            <input id="tt-key" type="text" placeholder="TomTom API key" autocomplete="off" />
+            <button id="tt-key-save">Save</button>
+          </div>
+          <div id="tt-key-status" class="set-note"></div>
+        </section>
+
+        <section class="set-group">
+          <h3>Sources</h3>
+          <button id="btn-check-sources">Check sources</button>
+          <div id="check-sources-out"></div>
+        </section>
+      </aside>
+    </main>
   </div>
   <script src="vendor/leaflet/leaflet.js"></script>
   <script src="js/app.js" type="module"></script>
