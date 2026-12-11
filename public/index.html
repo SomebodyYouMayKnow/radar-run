@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#11151c" />
+  <title>radar-run</title>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div id="search-wrap">
+        <span id="search-icon">🔍</span>
+        <input id="search-input" type="search" placeholder="Search places…" autocomplete="off" />
+        <ul id="search-results" class="hidden"></ul>
+      </div>
+      <button id="btn-settings" title="Settings">⚙</button>
+    </header>
+
+    <main id="map"></main>
+
+    <div id="layer-bar">
+      <!-- layer toggle buttons injected by app.js -->
+    </div>
+
+    <aside id="settings" class="hidden">
+      <h2>Settings</h2>
+      <div id="settings-sources"><!-- source toggles injected --></div>
+      <button id="btn-check-sources">Check sources</button>
+      <ul id="source-status"></ul>
+    </aside>
+  </div>
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="js/app.js" type="module"></script>
+</body>
+</html>

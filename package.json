@@ -1,0 +1,26 @@
+{
+  "name": "radar-run",
+  "version": "0.1.0",
+  "description": "Sleek Google-Maps-like phone-first map site: multi-source tiles, Flock cameras, police/Waze alerts, flock-avoiding routing, multi-source traffic.",
+  "main": "server.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SomebodyYouMayKnow/radar-run.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/SomebodyYouMayKnow/radar-run/issues"
+  },
+  "homepage": "https://github.com/SomebodyYouMayKnow/radar-run#readme",
+  "dependencies": {
+    "express": "^5.3.0",
+    "puppeteer-core": "^26.1.0"
+  }
+}
