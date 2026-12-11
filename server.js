@@ -404,6 +404,28 @@ app.post('/api/tomtom/key', (req, res) => {
   res.json({ ok: true, key: key || null });
 });
 
+// TomTom iconCategory -> human label (docs: traffic incidents API)
+const TT_ICON = {
+  0: 'Traffic flow', 1: 'Road closed', 2: 'Road open', 3: 'Lane closed',
+  4: 'Lane closed', 5: 'Accident', 6: 'Road hazard', 7: 'Roadworks',
+  8: 'Incident', 9: 'Incident', 10: 'Major road event', 11: 'Road open',
+  12: 'Weather', 13: 'Incident', 14: 'Incident', 15: 'Incident',
+  16: 'Incident', 17: 'Incident', 18: 'Incident',
+};
+function ttSeverity(mag) {
+  if (mag == null) return null;
+  if (mag <= 1) return 'low';
+  if (mag <= 3) return 'moderate';
+  return 'high';
+}
+function ttPoints(geom) {
+  if (!geom?.coordinates) return [];
+  const flat = geom.type === 'LineString' || geom.type === 'Point'
+    ? geom.coordinates
+    : (geom.coordinates || []).flat(); // MultiLineString etc.
+  return flat.map(([lon, lat]) => [lat, lon]);
+}
+
 app.get('/api/tomtom/incidents', async (req, res) => {
   const key = tomtomKey();
   if (!key) return res.json({ key: false, incidents: [] });
@@ -413,19 +435,31 @@ app.get('/api/tomtom/incidents', async (req, res) => {
   };
   try {
     const data = await cached(`tomtom-inc:${bottom},${left},${top},${right}`, CACHE_TTL.tomtom, async () => {
-      const url = `https://api.tomtom.com/traffic/services/4/incidents?bbox=${left},${bottom},${right},${top}&key=${key}&type=ALL&fields=points`;
+      const fields = encodeURIComponent(
+        '{incidents{type,geometry{type,coordinates},properties{iconCategory,magnitudeOfDelay,from,to,length,delay}}}'
+      );
+      const url = `https://api.tomtom.com/traffic/services/5/incidentDetails?bbox=${left},${bottom},${right},${top}&key=${key}&fields=${fields}&language=en-GB`;
       const r = await fetch(url);
       if (!r.ok) throw new Error(`tomtom incidents ${r.status}`);
       const j = await r.json();
-      return { json: (j.data?.incidents || []).map((i) => ({
-        id: i.id,
-        type: i.type, // NON_RECURRING, ROAD_CLOSED, WEATHER, etc.
-        desc: i.description?.message || i.roadClosure?.from || '',
-        severity: i.roadClosure?.severity ?? null,
-        points: (i.points || []).map((p) => [p.lat, p.lon]),
-      })) };
+      return { json: (j.incidents || []).map((f, idx) => {
+        const p = f.properties || {};
+        const desc = p.from && p.to ? `${p.from} → ${p.to}` : (TT_ICON[p.iconCategory] || 'Traffic incident');
+        return {
+          id: idx,
+          category: p.iconCategory ?? null,
+          desc,
+          severity: ttSeverity(p.magnitudeOfDelay),
+          magnitude: p.magnitudeOfDelay ?? null,
+          from: p.from || null,
+          to: p.to || null,
+          length: p.length ?? null,
+          delay: p.delay ?? null,
+          points: ttPoints(f.geometry),
+        };
+      }) };
     });
-    res.json({ key: true, ...data.json });
+    res.json({ key: true, incidents: data.json });
   } catch (err) {
     console.error('tomtom', err.message);
     res.status(502).json({ error: err.message });
@@ -436,9 +470,10 @@ app.get('/api/tiles/tomtom/:scheme/:z/:x/:y.png', async (req, res) => {
   const key = tomtomKey();
   if (!key) return res.status(404).send('no tomtom key');
   const { scheme, z, x, y } = req.params;
+  const style = ['s0', 's0-dark', 's1', 'night'].includes(scheme) ? scheme : 's0';
   try {
-    const tile = await cached(`tomtom-tile:${scheme}/${z}/${x}/${y}`, CACHE_TTL.tiles, () =>
-      fetchBuf(`https://api.tomtom.com/traffic/map/4/tile/traffic/${scheme}/${z}/${x}/${y}.png?key=${key}`)
+    const tile = await cached(`tomtom-tile:${style}/${z}/${x}/${y}`, CACHE_TTL.tiles, () =>
+      fetchBuf(`https://api.tomtom.com/traffic/map/4/tile/incidents/${style}/${z}/${x}/${y}.png?key=${key}`)
     );
     res.set('Content-Type', tile.contentType);
     res.set('Cache-Control', 'public, max-age=86400');
