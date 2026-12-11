@@ -16,13 +16,21 @@ app.get('/api/health', (_req, res) =>
 // --- Simple in-memory cache -------------------------------------------------
 const cache = new Map(); // key -> { buf|json, contentType?, expires }
 const CACHE_TTL = { tiles: 7 * 24 * 3600e3, waze: 90e3, flock: 6 * 3600e3, search: 3600e3, overpass: 15 * 60e3, tomtom: 5 * 60e3 };
+const OVERPASS_MIRRORS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.osm.ch/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function cached(key, ttl, fetcher) {
   const hit = cache.get(key);
   if (hit && hit.expires > Date.now()) return hit;
   const val = await fetcher();
-  cache.set(key, { ...val, expires: Date.now() + ttl });
-  return val;
+  const { __ttl, ...rest } = val;
+  cache.set(key, { ...rest, expires: Date.now() + (__ttl ?? ttl) });
+  return rest;
 }
 
 const BROWSER_UA =
@@ -105,10 +113,14 @@ app.get('/api/search', async (req, res) => {
   }
 });
 
-// --- Waze live map (georss, token minted via headless Chrome) ----------------
-const wazeState = { token: null, tokenAt: 0, browser: null };
+// --- Waze live map (georss fetched inside a persistent masked Chrome page) ----
+// Waze's WAF 403s anything with navigator.webdriver set, so we mask it and run
+// the georss fetch from within the live-map page itself (credentials included),
+// with a freshly minted recaptcha token on every request.
+const WAZE_RECAPTCHA_KEY = '6Lf4WdUqAAAAAEUYUvzyLYIkO3PoFAqi8ZHGiDLW';
+const wazeState = { browser: null, page: null };
 
-async function mintWazeToken() {
+async function wazePage() {
   const puppeteer = (await import('puppeteer-core')).default;
   const candidates = [
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -117,47 +129,55 @@ async function mintWazeToken() {
   ];
   const exe = candidates.find((p) => fs.existsSync(p));
   if (!exe) throw new Error('no chrome/edge found');
-  const browser = wazeState.browser =
-    wazeState.browser ||
-    (await puppeteer.launch({ executablePath: exe, headless: true, args: ['--no-sandbox', '--disable-gpu'] }));
-  const page = await browser.newPage();
-  try {
-    await page.setUserAgent(BROWSER_UA);
-    let token = null;
-    page.on('request', (r) => {
-      if (r.url().includes('/live-map/api/georss') && !token) {
-        token = r.headers()['x-recaptcha-token'] || null;
-      }
+  if (!wazeState.browser) {
+    wazeState.browser = await puppeteer.launch({
+      executablePath: exe,
+      headless: true,
+      args: ['--no-sandbox', '--disable-gpu'],
     });
-    await page.goto('https://www.waze.com/live-map/', { waitUntil: 'domcontentloaded', timeout: 45000 });
-    // georss polling starts after map boot; give it a while
-    for (let i = 0; i < 30 && !token; i++) await new Promise((r) => setTimeout(r, 1000));
-    if (token) {
-      wazeState.token = token;
-      wazeState.tokenAt = Date.now();
-    }
-    return token;
-  } finally {
-    await page.close().catch(() => {});
   }
+  if (!wazeState.page) {
+    const page = await wazeState.browser.newPage();
+    await page.setUserAgent(BROWSER_UA);
+    await page.evaluateOnNewDocument(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+    });
+    await page.goto('https://www.waze.com/live-map/', { waitUntil: 'networkidle2', timeout: 60000 });
+    // let the map boot and its own georss polling settle
+    await new Promise((r) => setTimeout(r, 6000));
+    wazeState.page = page;
+  }
+  return wazeState.page;
+}
+
+async function wazeGeorssInPage(page, url) {
+  return page.evaluate(async (u, recaptchaKey) => {
+    let token = '';
+    try {
+      token = await window.grecaptcha.enterprise.execute(recaptchaKey);
+    } catch (e) {
+      /* no token — try anyway */
+    }
+    const headers = { accept: 'application/json, text/plain, */*' };
+    if (token) headers['x-recaptcha-token'] = token;
+    const r = await fetch(u, { credentials: 'include', headers });
+    return { status: r.status, ct: r.headers.get('content-type'), body: await r.text() };
+  }, url, WAZE_RECAPTCHA_KEY);
 }
 
 async function wazeGeorss(bbox) {
   const { top, bottom, left, right } = bbox;
   const url = `https://www.waze.com/live-map/api/georss?top=${top}&bottom=${bottom}&left=${left}&right=${right}&env=na&types=alerts,traffic`;
-  if (!wazeState.token || Date.now() - wazeState.tokenAt > 30 * 60e3) await mintWazeToken();
-  const headers = { referer: 'https://www.waze.com/live-map/', accept: 'application/json' };
-  if (wazeState.token) headers['x-recaptcha-token'] = wazeState.token;
-  let r = await fetch(url, { headers: { 'user-agent': BROWSER_UA, ...headers } });
-  if (r.status === 403) {
-    // token stale — re-mint and retry once
-    wazeState.token = null;
-    await mintWazeToken();
-    if (wazeState.token) headers['x-recaptcha-token'] = wazeState.token;
-    r = await fetch(url, { headers: { 'user-agent': BROWSER_UA, ...headers } });
+  const page = await wazePage();
+  let res = await wazeGeorssInPage(page, url);
+  if (res.status === 403) {
+    // tab went stale — recreate it once and retry
+    await wazeState.page.close().catch(() => {});
+    wazeState.page = null;
+    res = await wazeGeorssInPage(await wazePage(), url);
   }
-  if (!r.ok) throw new Error(`waze georss ${r.status}`);
-  return JSON.parse(await r.text());
+  if (res.status !== 200) throw new Error(`waze georss ${res.status} (${(res.ct || '').slice(0, 40)})`);
+  return JSON.parse(res.body);
 }
 
 app.get('/api/waze', async (req, res) => {
@@ -232,30 +252,34 @@ async function fetchPolice({ top, bottom, left, right }) {
     node["highway"="traffic_signals"]["red_light:name"](${bbox});
   );out center 400;`;
   const data = await cached(`overpass:${bbox}`, CACHE_TTL.overpass, async () => {
-    const mirrors = [
-      'https://overpass-api.de/api/interpreter',
-      'https://overpass.osm.ch/api/interpreter',
-      'https://overpass.private.coffee/api/interpreter',
-    ];
     let j = null, lastErr = null;
-    for (const url of mirrors) {
-      try {
-        const r = await fetch(url, {
-          method: 'POST',
-          headers: { 'user-agent': 'radar-run/1.0 (personal use)', 'content-type': 'application/x-www-form-urlencoded' },
-          body: `data=${encodeURIComponent(query)}`,
-          signal: AbortSignal.timeout(60e3),
-        });
-        const txt = await r.text();
-        if (!r.ok || !txt.trimStart().startsWith('{')) throw new Error(`${url} -> ${r.status}`);
-        j = JSON.parse(txt);
-        break;
-      } catch (err) {
-        lastErr = err.message;
+    for (const url of OVERPASS_MIRRORS) {
+      for (let attempt = 0; attempt < 2 && !j; attempt++) {
+        // One retry per mirror: 502s and resets are usually transient capacity issues.
+        try {
+          const r = await fetch(url, {
+            method: 'POST',
+            headers: { 'user-agent': 'radar-run/1.0 (personal use)', 'content-type': 'application/x-www-form-urlencoded' },
+            body: `data=${encodeURIComponent(query)}`,
+            signal: AbortSignal.timeout(60e3),
+          });
+          const txt = await r.text();
+          if (!r.ok || !txt.trimStart().startsWith('{')) throw new Error(`${url} -> ${r.status}`);
+          const parsed = JSON.parse(txt);
+          // Empty results are suspicious (stale/rate-limited mirror): prefer the
+          // next mirror that actually has data. Keep the first empty as fallback.
+          if (parsed.elements && parsed.elements.length > 0) { j = parsed; break; }
+          if (!j) j = parsed;
+        } catch (err) {
+          lastErr = err.message;
+        }
+        if (attempt === 0 && !j) await sleep(1500);
       }
     }
     if (!j) throw new Error(`overpass mirrors failed: ${lastErr}`);
+    const empty = j.elements.length === 0;
     return {
+      __ttl: empty ? 2 * 60e3 : CACHE_TTL.overpass, // empty results are often stale-mirror artifacts
       json: j.elements
         .filter((e) => e.lat || e.center)
         .map((e) => {
@@ -447,7 +471,7 @@ app.get('/api/tomtom/incidents', async (req, res) => {
         const desc = p.from && p.to ? `${p.from} → ${p.to}` : (TT_ICON[p.iconCategory] || 'Traffic incident');
         return {
           id: idx,
-          category: p.iconCategory ?? null,
+          category: TT_ICON[p.iconCategory] ?? 'Traffic incident',
           desc,
           severity: ttSeverity(p.magnitudeOfDelay),
           magnitude: p.magnitudeOfDelay ?? null,
@@ -516,18 +540,47 @@ app.get('/api/check-sources', async (_req, res) => {
       return 'routing ok';
     }),
     ping('overpass', async () => {
-      const r = await fetch('https://overpass-api.de/api/interpreter', {
-        method: 'POST',
-        headers: { 'user-agent': 'radar-run/1.0 (personal use)' },
-        body: 'data=[out:json][timeout:10];node["amenity"="police"](37.75,-122.5,37.8,-122.4);out 1;',
-      });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return 'police data ok';
+      // same mirror list + query shape as the live police fetch, with one retry
+      // per mirror — 502s here are usually transient capacity issues.
+      const query =
+        'data=' + encodeURIComponent(
+          '[out:json][timeout:10];node["amenity"="police"](37.75,-122.5,37.8,-122.4);out 1;'
+        );
+      let lastErr = null;
+      for (const mirror of OVERPASS_MIRRORS) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const r = await fetch(mirror, {
+              method: 'POST',
+              headers: { 'user-agent': 'radar-run/1.0 (personal use)', 'content-type': 'application/x-www-form-urlencoded' },
+              body: query,
+              signal: AbortSignal.timeout(30e3),
+            });
+            if (!r.ok) {
+              lastErr = new Error(`${mirror} HTTP ${r.status}`);
+              if (attempt === 0) { await sleep(1000); continue; }
+              break;
+            }
+            const txt = await r.text();
+            if (!txt.trimStart().startsWith('{')) {
+              lastErr = new Error(`${mirror} non-JSON response`);
+              break;
+            }
+            const j = JSON.parse(txt);
+            return `police data ok (${(j.elements || []).length} hits)`;
+          } catch (e) {
+            lastErr = e;
+            if (attempt === 0) { await sleep(1000); }
+          }
+        }
+      }
+      throw lastErr || new Error('no mirrors');
     }),
     ping('waze', async () => {
-      if (!wazeState.token) await mintWazeToken();
-      if (!wazeState.token) throw new Error('token mint failed');
-      return 'georss token ok';
+      const data = await wazeGeorss({ top: 34.18, bottom: 34.0, left: -118.5, right: -118.15 });
+      const alerts = (data.alerts || []).length;
+      const jams = (data.traffic || []).length;
+      return `georss ok (${alerts} alerts, ${jams} jams)`;
     }),
     ping('flock', async () => {
       if (!flockState.all) await loadFlock();
@@ -536,9 +589,16 @@ app.get('/api/check-sources', async (_req, res) => {
     ping('tomtom', async () => {
       const key = tomtomKey();
       if (!key) throw new Error('no API key set');
-      const r = await fetch(`https://api.tomtom.com/traffic/services/4/incidents?bbox=-122.4,37.7,-122.3,37.8&key=${key}`);
+      // same endpoint the live incidents layer uses (services/5/incidentDetails)
+      const fields = encodeURIComponent(
+        '{incidents{type,geometry{type,coordinates},properties{iconCategory,magnitudeOfDelay}}}'
+      );
+      const r = await fetch(
+        `https://api.tomtom.com/traffic/services/5/incidentDetails?bbox=-122.4,37.7,-122.3,37.8&key=${key}&fields=${fields}&language=en-GB`
+      );
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return 'incidents ok';
+      const j = await r.json();
+      return `incidents ok (${(j.incidents || []).length} in bbox)`;
     }),
     ping('esri', async () => {
       const r = await fetch('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/12/1584/656');

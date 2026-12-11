@@ -234,7 +234,7 @@ async function loadLayer(key) {
   }
 
   if (key === 'wazeAlerts' || key === 'wazeJams') {
-    const j = await (await fetch('/api/waze')).json();
+    const j = await (await fetch('/api/waze?' + q)).json();
     if (j.error) { state.wazeOk = false; g.clearLayers(); return; }
     state.wazeOk = true;
     const feats = (j.features || []).filter((f) => {
@@ -304,7 +304,7 @@ async function loadTomtomIncidents() {
     if (!j.key) return;
     const items = (j.incidents || []).map((i) => {
       const m = L.polyline(i.points, {
-        color: i.severity === 'major' ? '#ff5544' : i.severity === 'moderate' ? '#ffaa33' : '#ffdd55',
+        color: i.severity === 'high' ? '#ff5544' : i.severity === 'moderate' ? '#ffaa33' : '#ffdd55',
         weight: 4, opacity: 0.8,
       });
       m.bindPopup(() => `<b>${esc(i.category)}</b> · ${esc(i.severity)}<br>${esc(i.desc || '')}` +
@@ -418,7 +418,11 @@ document.getElementById('btn-check-sources').addEventListener('click', async () 
   const tests = [
     ['Photon search', () => fetch('/api/search?q=London').then((r) => r.json()).then((j) => j.length > 0)],
     ['TomTom traffic', () => fetch('/api/tomtom/incidents?top=51.6&bottom=51.4&left=-0.2&right=0').then((r) => r.json()).then((j) => j.key)],
-    ['Waze alerts', () => fetch('/api/waze').then((r) => r.json()).then((j) => !j.error)],
+    ['Waze alerts', () => {
+      const b = map.getBounds();
+      const p = new URLSearchParams({ top: b.getNorth(), bottom: b.getSouth(), left: b.getWest(), right: b.getEast() });
+      return fetch('/api/waze?' + p).then((r) => r.json()).then((j) => !j.error);
+    }],
     ['Flock cameras', () => fetch('/api/flock?top=51.6&bottom=51.4&left=-0.2&right=0&limit=5').then((r) => r.json()).then((j) => j.count > 0)],
     ['Overpass police', () => fetch('/api/police?top=51.6&bottom=51.4&left=-0.2&right=0').then((r) => r.json()).then((j) => Array.isArray(j))],
     ['OSRM routing', () => fetch('/api/route?coords=51.5,-0.15;51.55,-0.05').then((r) => r.json()).then((j) => !!j.geometry)],
