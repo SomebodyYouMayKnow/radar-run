@@ -30,6 +30,7 @@ const ICONS = {
   alert:      L.divIcon({ ...PIN, className: 'pin pin-alert',      html: '⚠️' }),
   jam:        L.divIcon({ ...PIN, className: 'pin pin-jam',        html: '🚗' }),
   start:      L.divIcon({ ...PIN, className: 'pin pin-start',      html: '🟢' }),
+  mymap:      L.divIcon({ ...PIN, className: 'pin pin-mymap',      html: '📍' }),
   end:        L.divIcon({ ...PIN, className: 'pin pin-end',        html: '🏁' }),
 };
 
@@ -439,7 +440,155 @@ document.getElementById('btn-check-sources').addEventListener('click', async () 
   state.wazeOk = results[2].includes('ok');
 });
 
-// ------------------------------------------------------- map refresh
+// ------------------------------------------------------------- My Maps
+const mymapsSheet = document.getElementById('mymaps');
+const mymapsList = document.getElementById('mymaps-list');
+const mymapsDetail = document.getElementById('mymaps-detail');
+const mymapsCurrent = document.getElementById('mymaps-current');
+const mymapsPins = document.getElementById('mymaps-pins');
+const mymapsPinBtn = document.getElementById('mymaps-pin');
+const mymapsDelBtn = document.getElementById('mymaps-del');
+
+let mymapsData = { seq: 1, maps: [] };   // server truth
+let mymapsActive = null;                  // id of the open map
+let mymapsLayer = L.layerGroup().addTo(map);
+
+async function mymapsRefresh() {
+  mymapsData = await (await fetch('/api/mymaps')).json();
+  renderMymapsList();
+  if (mymapsActive != null && mymapsData.maps.some((m) => m.id === mymapsActive)) {
+    renderMymapsDetail(mymapsData.maps.find((m) => m.id === mymapsActive));
+  } else if (mymapsActive != null) {
+    closeMymapsDetail();
+  }
+}
+
+function renderMymapsList() {
+  mymapsList.innerHTML = '';
+  if (!mymapsData.maps.length) {
+    const li = document.createElement('li');
+    li.className = 'mymaps-empty';
+    li.textContent = 'No maps yet — name one above and tap Add.';
+    mymapsList.appendChild(li);
+  }
+  for (const m of mymapsData.maps) {
+    const li = document.createElement('li');
+    li.className = 'mymaps-item' + (m.id === mymapsActive ? ' active' : '');
+    const label = document.createElement('span');
+    label.className = 'mymaps-item-label';
+    label.textContent = m.name;
+    const count = document.createElement('span');
+    count.className = 'mymaps-item-count';
+    count.textContent = m.pins.length + (m.pins.length === 1 ? ' pin' : ' pins');
+    label.addEventListener('click', () => openMymapsDetail(m.id));
+    li.append(label, count);
+    mymapsList.appendChild(li);
+  }
+}
+
+function renderMymapsDetail(m) {
+  mymapsDetail.classList.remove('hidden');
+  mymapsCurrent.textContent = m.name;
+  mymapsPins.innerHTML = '';
+  if (!m.pins.length) {
+    const li = document.createElement('li');
+    li.className = 'mymaps-empty';
+    li.textContent = 'Move the map somewhere and tap “Pin here”.';
+    mymapsPins.appendChild(li);
+  }
+  for (const p of m.pins) {
+    const li = document.createElement('li');
+    li.className = 'mymaps-item';
+    const label = document.createElement('span');
+    label.className = 'mymaps-item-label';
+    label.textContent = (p.note ? p.note + ' · ' : '') + p.lat.toFixed(5) + ', ' + p.lng.toFixed(5);
+    label.addEventListener('click', () => map.setView([p.lat, p.lng], Math.max(map.getZoom(), 15)));
+    const del = document.createElement('button');
+    del.className = 'mymaps-pin-del';
+    del.textContent = '✕';
+    del.addEventListener('click', async () => {
+      await fetch(`/api/mymaps/${m.id}/pins/${p.id}`, { method: 'DELETE' });
+      mymapsRefresh();
+      drawMymapsPins();
+    });
+    li.append(label, del);
+    mymapsPins.appendChild(li);
+  }
+}
+
+function drawMymapsPins() {
+  mymapsLayer.clearLayers();
+  const m = mymapsData.maps.find((x) => x.id === mymapsActive);
+  if (!m) return;
+  for (const p of m.pins) {
+    const mk = L.marker([p.lat, p.lng], { icon: ICONS.mymap });
+    mk.bindPopup(() =>
+      `<b>📍 ${esc(p.note || 'Pin')}</b><br>` +
+      `${esc(m.name)}<br>` +
+      `<span style="opacity:.6">${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}</span>`);
+    mymapsLayer.addLayer(mk);
+  }
+}
+
+function openMymapsDetail(id) {
+  mymapsActive = id;
+  renderMymapsList();
+  renderMymapsDetail(mymapsData.maps.find((m) => m.id === id));
+  drawMymapsPins();
+}
+
+function closeMymapsDetail() {
+  mymapsActive = null;
+  mymapsDetail.classList.add('hidden');
+  renderMymapsList();
+  mymapsLayer.clearLayers();
+}
+
+document.getElementById('btn-mymaps').addEventListener('click', () => {
+  mymapsSheet.classList.toggle('hidden');
+  if (!mymapsSheet.classList.contains('hidden')) mymapsRefresh();
+});
+document.getElementById('mymaps-close').addEventListener('click', () => {
+  mymapsSheet.classList.add('hidden');
+});
+
+document.getElementById('mymaps-add').addEventListener('click', async () => {
+  const input = document.getElementById('mymaps-name');
+  const name = input.value.trim();
+  if (!name) return;
+  const res = await fetch('/api/mymaps', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  const m = await res.json();
+  input.value = '';
+  if (m.id != null) {
+    await mymapsRefresh();
+    openMymapsDetail(m.id);
+  }
+});
+
+mymapsDelBtn.addEventListener('click', async () => {
+  if (mymapsActive == null) return;
+  await fetch(`/api/mymaps/${mymapsActive}`, { method: 'DELETE' });
+  closeMymapsDetail();
+  mymapsRefresh();
+});
+
+mymapsPinBtn.addEventListener('click', async () => {
+  if (mymapsActive == null) return;
+  const c = map.getCenter();
+  await fetch(`/api/mymaps/${mymapsActive}/pins`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lat: c.lat, lng: c.lng }),
+  });
+  await mymapsRefresh();
+  drawMymapsPins();
+});
+
+mymapsRefresh();
 let moveTimer = null;
 map.on('moveend', () => {
   clearTimeout(moveTimer);

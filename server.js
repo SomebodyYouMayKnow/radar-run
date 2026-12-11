@@ -829,6 +829,84 @@ app.get('/api/check-sources', async (_req, res) => {
   res.json(results);
 });
 
+// --- My Maps: user pin maps, persisted server-side in mymaps.json ------------
+const MYMAPS_FILE = path.join(__dirname, 'mymaps.json');
+
+function loadMyMaps() {
+  try {
+    const j = JSON.parse(fs.readFileSync(MYMAPS_FILE, 'utf8'));
+    if (Array.isArray(j.maps)) return j;
+  } catch { /* first run or corrupt file */ }
+  return { seq: 1, maps: [] };
+}
+function saveMyMaps(data) {
+  fs.writeFileSync(MYMAPS_FILE, JSON.stringify(data, null, 2));
+}
+
+app.get('/api/mymaps', (_req, res) => res.json(loadMyMaps()));
+
+// create a map: { name }
+app.post('/api/mymaps', (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 60);
+  if (!name) return res.status(400).json({ error: 'name required' });
+  const data = loadMyMaps();
+  const map = { id: data.seq++, name, pins: [], created: new Date().toISOString() };
+  data.maps.push(map);
+  saveMyMaps(data);
+  res.json(map);
+});
+
+app.patch('/api/mymaps/:id', (req, res) => {
+  const id = +req.params.id;
+  const data = loadMyMaps();
+  const map = data.maps.find((m) => m.id === id);
+  if (!map) return res.status(404).json({ error: 'not found' });
+  if (req.body?.name != null) {
+    const name = String(req.body.name).trim().slice(0, 60);
+    if (!name) return res.status(400).json({ error: 'name required' });
+    map.name = name;
+  }
+  saveMyMaps(data);
+  res.json(map);
+});
+
+app.delete('/api/mymaps/:id', (req, res) => {
+  const id = +req.params.id;
+  const data = loadMyMaps();
+  const before = data.maps.length;
+  data.maps = data.maps.filter((m) => m.id !== id);
+  if (data.maps.length === before) return res.status(404).json({ error: 'not found' });
+  saveMyMaps(data);
+  res.json({ ok: true });
+});
+
+// add a pin: { lat, lng, note? }
+app.post('/api/mymaps/:id/pins', (req, res) => {
+  const id = +req.params.id;
+  const data = loadMyMaps();
+  const map = data.maps.find((m) => m.id === id);
+  if (!map) return res.status(404).json({ error: 'not found' });
+  const lat = +req.body?.lat, lng = +req.body?.lng;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return res.status(400).json({ error: 'lat/lng required' });
+  const note = String(req.body?.note || '').trim().slice(0, 120);
+  const pin = { id: Date.now(), lat, lng, note, added: new Date().toISOString() };
+  map.pins.push(pin);
+  saveMyMaps(data);
+  res.json(pin);
+});
+
+app.delete('/api/mymaps/:id/pins/:pin', (req, res) => {
+  const id = +req.params.id, pinId = +req.params.pin;
+  const data = loadMyMaps();
+  const map = data.maps.find((m) => m.id === id);
+  if (!map) return res.status(404).json({ error: 'not found' });
+  const before = map.pins.length;
+  map.pins = map.pins.filter((p) => p.id !== pinId);
+  if (map.pins.length === before) return res.status(404).json({ error: 'pin not found' });
+  saveMyMaps(data);
+  res.json({ ok: true });
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Warm the mapatlas camera index in the background so the first /api/police

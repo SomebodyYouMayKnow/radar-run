@@ -99,7 +99,7 @@ html, body {
 .no-hit { font-size: 13px; color: var(--muted); cursor: default !important; }
 .no-hit:hover { background: none !important; }
 
-#btn-settings {
+#btn-settings, #btn-mymaps {
   flex: 0 0 auto;
   width: 42px;
   border-radius: 20px;
@@ -109,7 +109,7 @@ html, body {
   font-size: 18px;
   cursor: pointer;
 }
-#btn-settings:active { border-color: var(--accent); }
+#btn-settings:active, #btn-mymaps:active { border-color: var(--accent); }
 
 /* ------------------------------------------------------------- map */
 
@@ -215,7 +215,7 @@ html, body {
 
 /* ---------------------------------------------------------- settings */
 
-#settings {
+#settings, #mymaps {
   position: absolute;
   inset: 0;
   z-index: 1100;
@@ -233,7 +233,7 @@ html, body {
 }
 .settings-head h2 { margin: 0; font-size: 20px; }
 
-#settings-close {
+#settings-close, #mymaps-close {
   width: 36px;
   height: 36px;
   border-radius: 50%;
@@ -327,7 +327,9 @@ select#basemap-select {
 .key-row input:focus { border-color: var(--accent); }
 
 #tt-key-save,
-#btn-check-sources {
+#btn-check-sources,
+#mymaps-add,
+#mymaps-pin {
   padding: 8px 16px;
   border-radius: 8px;
   border: none;
@@ -338,7 +340,9 @@ select#basemap-select {
   cursor: pointer;
 }
 #tt-key-save:active,
-#btn-check-sources:active { opacity: 0.85; }
+#btn-check-sources:active,
+#mymaps-add:active,
+#mymaps-pin:active { opacity: 0.85; }
 
 #btn-check-sources { width: 100%; }
 
@@ -418,3 +422,95 @@ select#basemap-select {
 
 /* alt-tag on route-info summary line */
 #route-info .alt-tag { margin-top: 0; margin-left: 6px; }
+
+/* ------------------------------------------------------------- My Maps */
+
+button.danger {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--danger);
+  background: transparent;
+  color: var(--danger);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+button.danger:active { opacity: 0.7; }
+
+#mymaps-new { margin-top: 10px; }
+#mymaps-name {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--panel-border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+#mymaps-name:focus { border-color: var(--accent); }
+
+#mymaps-detail { margin-top: 12px; }
+
+.mymaps-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mymaps-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--bg);
+  font-size: 13px;
+}
+.mymaps-item.active {
+  border-color: var(--accent);
+  background: rgba(59, 130, 246, 0.12);
+}
+
+.mymaps-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mymaps-item-count {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mymaps-empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.mymaps-pin-del {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--panel-border);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.mymaps-pin-del:active { color: var(--danger); border-color: var(--danger); }
+
+.pin-mymap { background: #d946ef; }

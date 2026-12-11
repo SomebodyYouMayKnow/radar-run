@@ -41,13 +41,14 @@ Owned end-to-end: every feature committed + pushed to `SomebodyYouMayKnow/radar-
 - [x] Route info bar: distance · duration · "alt #N picked"
 
 ### My Maps
-- [ ] User-created maps with custom pins (server-side CRUD storage + front-end UI)
+- [x] User-created maps with custom pins (server-side CRUD storage in `mymaps.json` +
+      front-end UI: create map, "Pin here", pin notes, fly-to, delete pin/map)
 
 ### Quality & delivery
 - [x] `goals.md` (this file) — refer to it while working
 - [x] Endpoint sweep verified (flock, search, route, tomtom key/incidents/tile)
 - [x] Check-sources: 11/11 green (waze recovered; 403 remains best-effort)
-- [ ] Live-browser verification of directions + basemap switching
+- [x] Live-browser verification of directions + basemap switching
 - [ ] Final pass: list remaining issues + long in-depth ChatGPT prompt to fix them
       (hard/"unethical" items first)
 

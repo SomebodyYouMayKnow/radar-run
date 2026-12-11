@@ -17,6 +17,7 @@
         <ul id="search-results" class="hidden"></ul>
       </div>
       <button id="btn-settings" title="Settings">⚙</button>
+      <button id="btn-mymaps" title="My maps">📍</button>
     </header>
 
     <main id="map-wrap">
@@ -76,6 +77,30 @@
           <div id="check-sources-out"></div>
           <p class="set-note">Waze is best-effort behind Waze's bot wall: if it shows ✗, its alerts/jams layer may stay sparse. TomTom covers traffic in the meantime.</p>
         </section>
+      </aside>
+
+      <aside id="mymaps" class="hidden">
+        <div class="settings-head">
+          <h2>📍 My Maps</h2>
+          <button id="mymaps-close" title="Close">✕</button>
+        </div>
+        <p class="set-note">Save your own pin maps. Pick a map, then use “Pin here” to drop a pin at the map's center.</p>
+        <div id="mymaps-new" class="set-row">
+          <input id="mymaps-name" type="text" placeholder="New map name" autocomplete="off" />
+          <button id="mymaps-add">Add</button>
+        </div>
+        <ul id="mymaps-list" class="mymaps-list"></ul>
+        <div id="mymaps-detail" class="hidden">
+          <div class="set-row">
+            <label>Selected</label>
+            <strong id="mymaps-current">—</strong>
+          </div>
+          <div class="set-row">
+            <button id="mymaps-pin">📌 Pin here</button>
+            <button id="mymaps-del" class="danger" title="Delete map">🗑</button>
+          </div>
+          <ul id="mymaps-pins" class="mymaps-list"></ul>
+        </div>
       </aside>
     </main>
   </div>
